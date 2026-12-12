@@ -1,30 +1,45 @@
 #!/system/bin/sh
+MODDIR=${0%/*}
 LOGFILE=/data/local/tmp/telecom-fix.log
-echo "$(date): Boox telecom+sms fix v1.3 starting..." > $LOGFILE
+JAR=/system/framework/telephony-common.jar
+log() { echo "$(date): $*" >> $LOGFILE; }
+echo "$(date): Boox telecom+sms fix v1.4 starting ($(getprop ro.build.display.id))" > $LOGFILE
 
-# Wait for telecom service
-MAX_WAIT=60
+# Wait for the telecom and SMS services
 WAITED=0
-while [ $WAITED -lt $MAX_WAIT ]; do
-    if service check telecom 2>/dev/null | grep -q "not found"; then
+while [ $WAITED -lt 120 ]; do
+    if service check telecom 2>/dev/null | grep -q "not found" || service check isms 2>/dev/null | grep -q "not found"; then
         sleep 2
         WAITED=$((WAITED + 2))
     else
         break
     fi
 done
-echo "$(date): telecom service ready after ${WAITED}s" >> $LOGFILE
+log "telecom/isms ready after ${WAITED}s"
 
-# Fix 1: Enable outgoing calls
-RESULT=$(service call telecom 60 i32 1 2>&1)
-echo "$(date): service call telecom 60 result: $RESULT" >> $LOGFILE
+helper() { CLASSPATH=$MODDIR/booxtel.dex app_process /system/bin BooxTelephony "$@" 2>&1; }
 
-# Fix 2: Enable incoming calls
-# Boox's addNewIncomingCall() blocks incoming calls when default dialer is org.codeaurora.dialer
-# Switching default dialer to any other package bypasses this check (package doesn't need to exist)
-DIALER_RESULT=$(telecom set-default-dialer com.google.android.dialer 2>&1)
-echo "$(date): set-default-dialer result: $DIALER_RESULT" >> $LOGFILE
+if unzip -p $JAR 'classes*.dex' | grep -q onyx_telephony_sms_enabled; then
+    # Firmware 4.3+: Boox keeps both switches in Settings.Global and reads them at boot,
+    # and exposes both on binder. Turn them on; nothing in /system is replaced.
+    settings put global onyx_telephony_calling_enabled 1
+    settings put global onyx_telephony_sms_enabled 1
+    log "settings calling=$(settings get global onyx_telephony_calling_enabled) sms=$(settings get global onyx_telephony_sms_enabled)"
+    log "$(helper calling sms)"
+else
+    # Firmware 4.1.1: outgoing calls via binder; SMS via the replaced telephony-common.jar
+    log "$(helper calling)"
+    if [ -d "$MODDIR/system" ]; then log "SMS: telephony-common.jar replaced by this module"; else log "SMS: not enabled (unsupported firmware)"; fi
+fi
 
-# Fix 3: SMS enabled via telephony-common.jar overlay (system/framework)
-echo "$(date): SMS fix applied via telephony-common.jar overlay" >> $LOGFILE
-echo "$(date): Fix complete" >> $LOGFILE
+# Incoming calls: Boox drops them while the default dialer is its own org.codeaurora.dialer.
+# Any other default dialer passes the check (the package does not have to be installed).
+# Leave a dialer the user picked alone.
+DIALER=$(telecom get-default-dialer 2>/dev/null)
+case "$DIALER" in
+    ""|null|org.codeaurora.dialer)
+        log "default dialer was '$DIALER': $(telecom set-default-dialer com.google.android.dialer 2>&1)" ;;
+    *)
+        log "default dialer is $DIALER: left as is" ;;
+esac
+log "Fix complete"

@@ -1,6 +1,6 @@
 id=boox-telecom-fix
 name=Boox P6 Pro Telecom Fix (Call + SMS)
-version=v1.3
-versionCode=3
+version=v1.4
+versionCode=4
 author=玄昼
-description=Enables outgoing/incoming calls and SMS on Boox P6 Pro
+description=Enables calls and SMS on Boox P6 Pro. Firmware 4.3+: turns on Boox's own switches, no system file replaced. Firmware 4.1.1: also replaces telephony-common.jar for SMS.
